@@ -47,6 +47,9 @@ jobs:
 
       - name: Set up mise tools
         uses: jdx/mise-action@v4.3.0
+        with:
+          # A poisoned cache from another branch must not reach a release
+          cache: false
 
       - name: Install cosign
         uses: sigstore/cosign-installer@v3.9.1
@@ -66,7 +69,9 @@ jobs:
         run: make lint
 
       - name: Build & package
-        run: make package VERSION=${{ steps.meta.outputs.version }}
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: make package VERSION="$VERSION"
 
       - name: Generate standalone dependency manifests (with tarball URL + digest)
         env:
@@ -112,16 +117,20 @@ jobs:
             "vmconfig_${VERSION}_checksums.txt"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2.6.2
-        with:
-          files: |
-            dist/vmconfig_*.tar.gz
-            dist/vmconfig_*.json
-            dist/vmconfig_*_checksums.txt
-            dist/vmconfig_*_checksums.txt.bundle
-          generate_release_notes: true
-          prerelease: ${{ steps.meta.outputs.prerelease }}
-          fail_on_unmatched_files: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          args=(--verify-tag --generate-notes --title "$GITHUB_REF_NAME")
+          if [[ "$PRERELEASE" == true ]]; then args+=(--prerelease); fi
+          # gh release create fails if the release exists, unlike an update
+          # action, and fails if a glob matches nothing.
+          gh release create "$GITHUB_REF_NAME" \
+            dist/vmconfig_*.tar.gz \
+            dist/vmconfig_*.json \
+            dist/vmconfig_*_checksums.txt \
+            dist/vmconfig_*_checksums.txt.bundle \
+            "${args[@]}"
 
       - name: Create deps app token
         id: deps-app
@@ -131,6 +140,8 @@ jobs:
           private-key: ${{ secrets.PODPLANE_DEPS_APP_PRIVATE_KEY }}
           owner: podplane
           repositories: deps
+          # Dispatching a workflow needs only this
+          permission-actions: write
 
       - name: Trigger deps sync
         env:
